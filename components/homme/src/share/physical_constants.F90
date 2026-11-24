@@ -17,7 +17,9 @@ module physical_constants
     rearth,               &
     omega,                &
     Rgas => rair,         &
+#ifndef SE_GFR_DEVICE_CHECK_P0
     p0 => pstd,           &
+#endif
     MWDAIR => mwdry,      &
     Rwater_vapor => rh2o, &
     Cpwater_vapor => cpwv,&
@@ -42,7 +44,13 @@ module physical_constants
   public                                   :: omega                     ! s^-1
   public                                   :: Rgas
   real (kind=real_kind), public, parameter :: Cp = shr_const_cpdair     ! cpair from the "physconst" module in CAM is not a constant
+#ifdef SE_GFR_DEVICE_CHECK_P0
+  ! Test: HOMME's Exner reference pressure p0 = 1000 mb, as Hommexx (C++) uses,
+  ! instead of CAM's standard pressure (pstd = 101325 Pa).
+  real (kind=real_kind), public, parameter :: p0 = 100000.0_real_kind  ! Pa
+#else
   public                                   :: p0                        ! Pa
+#endif
   public                                   :: MWDAIR
   public                                   :: Rwater_vapor
   public                                   :: Cpwater_vapor
