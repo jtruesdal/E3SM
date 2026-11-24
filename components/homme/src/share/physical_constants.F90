@@ -8,6 +8,9 @@
 module physical_constants
   ! ------------------------------
   use kinds, only : real_kind, longdouble_kind
+#if defined(SE_GFR_DEVICE_CHECK_CONST) && !defined(SE_GFR_DEVICE_CHECK_P0)
+#define SE_GFR_DEVICE_CHECK_P0
+#endif
 #ifdef CAM
 
   ! set physical constants from CAM variables
@@ -16,14 +19,16 @@ module physical_constants
     g => gravit,          &
     rearth,               &
     omega,                &
+#ifndef SE_GFR_DEVICE_CHECK_CONST
     Rgas => rair,         &
+    Rwater_vapor => rh2o, &
+    kappa => cappa,       &
+#endif
 #ifndef SE_GFR_DEVICE_CHECK_P0
     p0 => pstd,           &
 #endif
     MWDAIR => mwdry,      &
-    Rwater_vapor => rh2o, &
     Cpwater_vapor => cpwv,&
-    kappa => cappa,       &
     Rd_on_Rv => epsilo,   &
     Cpd_on_Cpv,           &
     rrearth => ra
@@ -42,8 +47,16 @@ module physical_constants
   public                                   :: rearth                    ! m
   public                                   :: g                         ! m s^-2
   public                                   :: omega                     ! s^-1
+#ifdef SE_GFR_DEVICE_CHECK_CONST
+  ! Test: Hommexx's (C++) values instead of CAM's: Rgas, Cp, kappa, Rwater_vapor.
+  real (kind=real_kind), public, parameter :: Rgas = 287.04_real_kind
+  real (kind=real_kind), public, parameter :: Cp = 1005.0_real_kind
+  real (kind=real_kind), public, parameter :: kappa = Rgas/Cp
+  real (kind=real_kind), public, parameter :: Rwater_vapor = 461.5_real_kind
+#else
   public                                   :: Rgas
   real (kind=real_kind), public, parameter :: Cp = shr_const_cpdair     ! cpair from the "physconst" module in CAM is not a constant
+#endif
 #ifdef SE_GFR_DEVICE_CHECK_P0
   ! Test: HOMME's Exner reference pressure p0 = 1000 mb, as Hommexx (C++) uses,
   ! instead of CAM's standard pressure (pstd = 101325 Pa).
@@ -52,9 +65,11 @@ module physical_constants
   public                                   :: p0                        ! Pa
 #endif
   public                                   :: MWDAIR
+#ifndef SE_GFR_DEVICE_CHECK_CONST
   public                                   :: Rwater_vapor
-  public                                   :: Cpwater_vapor
   public                                   :: kappa
+#endif
+  public                                   :: Cpwater_vapor
   public                                   :: Rd_on_Rv
   public                                   :: Cpd_on_Cpv
   public                                   :: rrearth                   ! 1/m
