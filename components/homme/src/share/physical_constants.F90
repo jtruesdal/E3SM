@@ -8,6 +8,9 @@
 module physical_constants
   ! ------------------------------
   use kinds, only : real_kind, longdouble_kind
+#if defined(SE_GFR_DEVICE_CHECK_CONST_BFB) && !defined(SE_GFR_DEVICE_CHECK_CONST)
+#define SE_GFR_DEVICE_CHECK_CONST
+#endif
 #if defined(SE_GFR_DEVICE_CHECK_CONST) && !defined(SE_GFR_DEVICE_CHECK_P0)
 #define SE_GFR_DEVICE_CHECK_P0
 #endif
