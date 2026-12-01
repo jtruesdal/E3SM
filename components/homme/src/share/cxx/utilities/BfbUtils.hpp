@@ -111,7 +111,9 @@ typename
 std::enable_if<!std::is_reference<ScalarType>::value &&
                !std::is_reference<ExpType>::value, ScalarType>::type
 bfb_pow_impl (ScalarType val, ExpType e) {
-#ifdef HOMMEXX_ENABLE_GPU
+// HOMMEXX_BFB_POW_SERIES: use the series on the CPU too, so a CPU build matches a
+// GPU build bit for bit (testing only; F90 side: HOMMEXX_ENABLE_GPU_F90).
+#if defined(HOMMEXX_ENABLE_GPU) || defined(HOMMEXX_BFB_POW_SERIES)
   // Note: this function is tailored (or taylored...eheh)
   // for -1<e<1.5 and 0.001 < b < 1e6
   if (val<ScalarType(0)) {
