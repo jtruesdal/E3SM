@@ -741,13 +741,22 @@ private:
       Homme::subview(m_tracers.qtens_biharmonic, kv.ie, kv.iq));
   }
 
+  // HOMMEXX_BFB_TESTING: the team-parallel limiter on the CPU as on the GPU, so CPU
+  // and GPU builds give bit-for-bit identical tracers (the serial CPU limiter is a
+  // different algorithm; its results differ from the parallel one in the last bits).
+#ifdef HOMMEXX_BFB_TESTING
+  static constexpr bool use_serial_limiter = false;
+#else
+  static constexpr bool use_serial_limiter = true;
+#endif
+
   KOKKOS_INLINE_FUNCTION
   void limiter_optim_iter_full (const KernelVariables& kv) const {
     const auto sphweights = Homme::subview(m_geometry.m_spheremp, kv.ie);
     const auto dpmass = Homme::subview(m_buffers.dpdissk, kv.ie);
     const auto ptens = Homme::subview(m_tracers.qtens_biharmonic, kv.ie, kv.iq);
     const auto qlim = Homme::subview(m_tracers.qlim, kv.ie, kv.iq);
-    if ( ! OnGpu<ExecSpace>::value && kv.team.team_size() == 1)
+    if (use_serial_limiter && ! OnGpu<ExecSpace>::value && kv.team.team_size() == 1)
       SerialLimiter<ExecSpace>::run<8>(
         sphweights, dpmass, qlim, ptens,
         Homme::subview(m_sphere_ops.vector_buf_ml, kv.team_idx, 0));
@@ -762,7 +771,7 @@ private:
     const auto ptens = Homme::subview(m_tracers.qtens_biharmonic, kv.ie, kv.iq);
     const auto qlim = Homme::subview(m_tracers.qlim, kv.ie, kv.iq);
 
-    if ( ! OnGpu<ExecSpace>::value && kv.team.team_size() == 1)
+    if (use_serial_limiter && ! OnGpu<ExecSpace>::value && kv.team.team_size() == 1)
       SerialLimiter<ExecSpace>::run<9>(
         sphweights, dpmass, qlim, ptens,
         Homme::subview(m_sphere_ops.vector_buf_ml, kv.team_idx, 0));
