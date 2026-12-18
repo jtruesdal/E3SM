@@ -21,6 +21,12 @@ namespace Homme
 
 void prim_step (const Real, const bool);
 void prim_step_flexible (const Real, const bool);
+#ifdef HOMMEXX_BFB_TESTING
+void bfb_hash_qdp (const char* stage);   // prim_step.cpp
+#define HOMMEXX_BFB_HASH_QDP(stage) bfb_hash_qdp(stage)
+#else
+#define HOMMEXX_BFB_HASH_QDP(stage)
+#endif
 void vertical_remap (const Real);
 void update_q (const int np1_qdp, const int np1);
 
@@ -123,6 +129,7 @@ void prim_run_subcycle_c (const Real& dt, int& nstep, int& nm1, int& n0, int& np
       apply_cam_forcing(dt_remap);
     }
 #endif
+    HOMMEXX_BFB_HASH_QDP("hxx_q_forcing");
 
     if (compute_diagnostics) {
       Diagnostics& diags = context.get<Diagnostics>();
@@ -137,6 +144,7 @@ void prim_run_subcycle_c (const Real& dt, int& nstep, int& nm1, int& n0, int& np
       prim_step(dt,false);
     }
     GPTLstop("tl-sc prim_step-loop");
+    HOMMEXX_BFB_HASH_QDP("hxx_q_advect");
 
     tl.update_tracers_levels(params.dt_tracer_factor);
 
@@ -153,6 +161,7 @@ void prim_run_subcycle_c (const Real& dt, int& nstep, int& nm1, int& n0, int& np
     GPTLstart("tl-sc vertical_remap");
     vertical_remap(dt_remap);
     GPTLstop("tl-sc vertical_remap");
+    HOMMEXX_BFB_HASH_QDP("hxx_q_remap");
 
     ////////////////////////////////////////////////////////////////////////
     // time step is complete.  update some diagnostic variables:

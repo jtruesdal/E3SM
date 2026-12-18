@@ -130,7 +130,7 @@ void prim_step (const Real dt, const bool compute_diagnostics)
 // the run directory as "BFBHASH <stage> <call> q1=<hex> ...".  Same fold as CAM's
 // bfb_hash_mod (rotate 7, xor; -0.0 counted as +0.0; MPI_BXOR over ranks), so a CPU
 // and a GPU run can be compared stage by stage inside the dycore step.
-static void bfb_hash_qdp (const char* stage) {
+void bfb_hash_qdp (const char* stage) {
   static std::map<std::string,int> ncall;
   const int call = ++ncall[stage];
   const auto& params = Context::singleton().get<SimulationParams>();
