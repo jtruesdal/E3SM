@@ -12,6 +12,16 @@
 #include "Diagnostics.hpp"
 #include "ComposeTransport.hpp"
 #include "profiling.hpp"
+#ifdef HOMMEXX_BFB_TESTING
+#include "Tracers.hpp"
+#include "mpi/Comm.hpp"
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+#endif
 
 namespace Homme
 {
@@ -114,6 +124,53 @@ void prim_step (const Real dt, const bool compute_diagnostics)
   GPTLstop("tl-s prim_step");
 }
 
+#ifdef HOMMEXX_BFB_TESTING
+// BFB testing (StormSPEED): exact fingerprint of every tracer's qdp (all elements,
+// both qdp time levels) at stages of the step, appended by rank 0 to bfb_hxx.log in
+// the run directory as "BFBHASH <stage> <call> q1=<hex> ...".  Same fold as CAM's
+// bfb_hash_mod (rotate 7, xor; -0.0 counted as +0.0; MPI_BXOR over ranks), so a CPU
+// and a GPU run can be compared stage by stage inside the dycore step.
+static void bfb_hash_qdp (const char* stage) {
+  static std::map<std::string,int> ncall;
+  const int call = ++ncall[stage];
+  const auto& params = Context::singleton().get<SimulationParams>();
+  auto& tracers = Context::singleton().get<Tracers>();
+  const auto& comm = Context::singleton().get<Comm>();
+  Kokkos::fence();
+  auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), tracers.qdp);
+  const int nq = params.qsize;
+  const int n = NP*NP*NUM_LEV*VECTOR_SIZE;
+  std::vector<std::uint64_t> hq(nq, 1469598103934665603ULL);
+  for (int ie = 0; ie < (int)h.extent(0); ++ie)
+    for (int itl = 0; itl < Q_NUM_TIME_LEVELS; ++itl)
+      for (int iq = 0; iq < nq; ++iq) {
+        const Real* p = reinterpret_cast<const Real*>(&h(ie,itl,iq,0,0,0));
+        std::uint64_t x = hq[iq];
+        for (int i = 0; i < n; ++i) {
+          std::uint64_t b;
+          std::memcpy(&b, &p[i], sizeof b);
+          if (b == 0x8000000000000000ULL) b = 0;   // -0.0 as +0.0
+          x = ((x << 7) | (x >> 57)) ^ b;
+        }
+        hq[iq] = x;
+      }
+  MPI_Allreduce(MPI_IN_PLACE, hq.data(), nq, MPI_UINT64_T, MPI_BXOR, comm.mpi_comm());
+  if (comm.root()) {
+    std::FILE* f = std::fopen("bfb_hxx.log", "a");
+    if (f) {
+      std::fprintf(f, "BFBHASH %s %d", stage, call);
+      for (int iq = 0; iq < nq; ++iq)
+        std::fprintf(f, " q%d=%016llX", iq+1, (unsigned long long)hq[iq]);
+      std::fprintf(f, "\n");
+      std::fclose(f);
+    }
+  }
+}
+#define HOMMEXX_BFB_HASH_QDP(stage) bfb_hash_qdp(stage)
+#else
+#define HOMMEXX_BFB_HASH_QDP(stage)
+#endif
+
 void prim_step_flexible (const Real dt, const bool compute_diagnostics) {
 #ifdef MODEL_THETA_L
   GPTLstart("tl-s prim_step_flexible");
@@ -148,6 +205,7 @@ void prim_step_flexible (const Real dt, const bool compute_diagnostics) {
     if (params.ftype == ForcingAlg::FORCING_0) apply_cam_forcing_tracers(dt_q);
     if (params.ftype == ForcingAlg::FORCING_2) apply_cam_forcing_tracers(dt_q_nsplit);
   }
+  HOMMEXX_BFB_HASH_QDP("hxx_q_forcing");
 
   set_tracer_transport_derived_values(params, elements, tl);
 
@@ -175,6 +233,7 @@ void prim_step_flexible (const Real dt, const bool compute_diagnostics) {
       // Since dt_remap == 0, the only part of vertical_remap that is active is
       // the updates to ps_v(:,:,np1) and dp3d(:,:,:,np1).
       vertical_remap(dt_remap);
+      HOMMEXX_BFB_HASH_QDP("hxx_q_remap");
       observe = true;
     } else if ((n+1) % params.dt_remap_factor == 0) {
       if (compute_diagnostics)
@@ -189,6 +248,7 @@ void prim_step_flexible (const Real dt, const bool compute_diagnostics) {
         GPTLstart("tl-sc vertical_remap");
         vertical_remap(dt_remap);
         GPTLstop("tl-sc vertical_remap");
+        HOMMEXX_BFB_HASH_QDP("hxx_q_remap");
       }
       observe = true;
     }
@@ -198,6 +258,7 @@ void prim_step_flexible (const Real dt, const bool compute_diagnostics) {
 
   if (params.qsize > 0)
     prim_advec_tracers_remap(dt_q);
+  HOMMEXX_BFB_HASH_QDP("hxx_q_advect");
 
   if (params.dt_remap_factor == 0 && compute_diagnostics)
     context.get<Diagnostics>().run_diagnostics(false, 3);
