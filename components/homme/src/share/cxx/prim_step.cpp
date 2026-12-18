@@ -130,12 +130,47 @@ void prim_step (const Real dt, const bool compute_diagnostics)
 // the run directory as "BFBHASH <stage> <call> q1=<hex> ...".  Same fold as CAM's
 // bfb_hash_mod (rotate 7, xor; -0.0 counted as +0.0; MPI_BXOR over ranks), so a CPU
 // and a GPU run can be compared stage by stage inside the dycore step.
+// Run-time debugging, read once from 'bfb_hash_debug' in the run directory (the same
+// control file as CAM's bfb_hash_mod; unknown lines are ignored by each side):
+//   hxxranks                                  -> also "BFBRANK <stage> <call> q<iq> <rank> <hex>"
+//   hxxdump <stage> <call> <rank> <iq>        -> that rank writes every (ie,i,j,k) of tracer iq's
+//      qdp and of dp3d (time levels np1_qdp, np1) to bfb_hxxdump.<stage>.<call>.r<rank>.q<iq>.txt
+namespace {
+struct BfbHxxDebug {
+  bool read = false, ranks = false;
+  struct Dump { std::string stage; int call, rank, iq; };
+  std::vector<Dump> dumps;
+};
+BfbHxxDebug& bfb_hxx_debug () {
+  static BfbHxxDebug d;
+  if (!d.read) {
+    d.read = true;
+    std::FILE* f = std::fopen("bfb_hash_debug", "r");
+    if (f) {
+      char line[512];
+      while (std::fgets(line, sizeof line, f)) {
+        char w1[64] = "", st[64] = "";
+        int c, r, q;
+        if (std::sscanf(line, "%63s", w1) != 1) continue;
+        if (std::strcmp(w1, "hxxranks") == 0) d.ranks = true;
+        else if (std::strcmp(w1, "hxxdump") == 0 &&
+                 std::sscanf(line, "%63s %63s %d %d %d", w1, st, &c, &r, &q) == 5)
+          d.dumps.push_back({st, c, r, q});
+      }
+      std::fclose(f);
+    }
+  }
+  return d;
+}
+} // anonymous namespace
+
 void bfb_hash_qdp (const char* stage) {
   static std::map<std::string,int> ncall;
   const int call = ++ncall[stage];
   const auto& params = Context::singleton().get<SimulationParams>();
   auto& tracers = Context::singleton().get<Tracers>();
   const auto& comm = Context::singleton().get<Comm>();
+  const auto& dbg = bfb_hxx_debug();
   Kokkos::fence();
   auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), tracers.qdp);
   const int nq = params.qsize;
@@ -154,7 +189,55 @@ void bfb_hash_qdp (const char* stage) {
         }
         hq[iq] = x;
       }
+  // Column dumps requested for this stage/call/rank
+  for (const auto& dd : dbg.dumps) {
+    if (dd.stage != stage || dd.call != call || dd.rank != comm.rank() ||
+        dd.iq < 1 || dd.iq > nq) continue;
+    const auto& tl = Context::singleton().get<TimeLevel>();
+    auto& state = Context::singleton().get<ElementsState>();
+    auto dp = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.m_dp3d);
+    char fn[256];
+    std::snprintf(fn, sizeof fn, "bfb_hxxdump.%s.%d.r%d.q%d.txt", stage, call, comm.rank(), dd.iq);
+    std::FILE* f = std::fopen(fn, "w");
+    if (!f) continue;
+    std::fprintf(f, "# ie i j k  qdp_bits qdp  dp3d_bits dp3d   (qdp level %d, dp3d level %d)\n",
+                 tl.np1_qdp, tl.np1);
+    for (int ie = 0; ie < (int)h.extent(0); ++ie)
+      for (int i = 0; i < NP; ++i)
+        for (int j = 0; j < NP; ++j)
+          for (int k = 0; k < NUM_PHYSICAL_LEV; ++k) {
+            const Real q = h(ie,tl.np1_qdp,dd.iq-1,i,j,k/VECTOR_SIZE)[k%VECTOR_SIZE];
+            const Real d = dp(ie,tl.np1,i,j,k/VECTOR_SIZE)[k%VECTOR_SIZE];
+            std::uint64_t bq, bd;
+            std::memcpy(&bq, &q, sizeof bq);
+            std::memcpy(&bd, &d, sizeof bd);
+            std::fprintf(f, "%d %d %d %d %016llX %.17e %016llX %.17e\n", ie, i, j, k,
+                         (unsigned long long)bq, q, (unsigned long long)bd, d);
+          }
+    std::fclose(f);
+  }
+  std::vector<std::uint64_t> hall;
+  if (dbg.ranks) hall.resize((size_t)nq*comm.size());
   MPI_Allreduce(MPI_IN_PLACE, hq.data(), nq, MPI_UINT64_T, MPI_BXOR, comm.mpi_comm());
+  if (dbg.ranks) {
+    std::vector<std::uint64_t> mine(nq);
+    // recompute this rank's own hashes: hq now holds the global xor, so redo locally
+    for (int iq = 0; iq < nq; ++iq) mine[iq] = 1469598103934665603ULL;
+    for (int ie = 0; ie < (int)h.extent(0); ++ie)
+      for (int itl = 0; itl < Q_NUM_TIME_LEVELS; ++itl)
+        for (int iq = 0; iq < nq; ++iq) {
+          const Real* p = reinterpret_cast<const Real*>(&h(ie,itl,iq,0,0,0));
+          std::uint64_t x = mine[iq];
+          for (int i = 0; i < n; ++i) {
+            std::uint64_t b;
+            std::memcpy(&b, &p[i], sizeof b);
+            if (b == 0x8000000000000000ULL) b = 0;
+            x = ((x << 7) | (x >> 57)) ^ b;
+          }
+          mine[iq] = x;
+        }
+    MPI_Gather(mine.data(), nq, MPI_UINT64_T, hall.data(), nq, MPI_UINT64_T, 0, comm.mpi_comm());
+  }
   if (comm.root()) {
     std::FILE* f = std::fopen("bfb_hxx.log", "a");
     if (f) {
@@ -162,6 +245,11 @@ void bfb_hash_qdp (const char* stage) {
       for (int iq = 0; iq < nq; ++iq)
         std::fprintf(f, " q%d=%016llX", iq+1, (unsigned long long)hq[iq]);
       std::fprintf(f, "\n");
+      if (dbg.ranks)
+        for (int iq = 0; iq < nq; ++iq)
+          for (int r = 0; r < comm.size(); ++r)
+            std::fprintf(f, "BFBRANK %s %d q%d %d %016llX\n", stage, call, iq+1, r,
+                         (unsigned long long)hall[(size_t)r*nq+iq]);
       std::fclose(f);
     }
   }
