@@ -212,7 +212,9 @@ bool getenv (const std::string& varname, T& var) {
 }
 
 void dev_init_threads () {
-#if defined COMPOSE_MIMIC_GPU
+// COMPOSE_MIMIC_GPU_SERIAL (BFB testing): take the GPU code paths on a Kokkos Serial CPU
+// build, single-threaded, so no OpenMP thread setup.
+#if defined COMPOSE_MIMIC_GPU && ! defined COMPOSE_MIMIC_GPU_SERIAL
   static int nthr = -1;
   slmm_assert(omp_get_thread_num() == 0);
   if (nthr < 0) {
@@ -226,7 +228,7 @@ void dev_init_threads () {
 }
 
 void dev_fin_threads () {
-#if defined COMPOSE_MIMIC_GPU
+#if defined COMPOSE_MIMIC_GPU && ! defined COMPOSE_MIMIC_GPU_SERIAL
   omp_set_num_threads(1);
 #endif
 }
