@@ -254,9 +254,58 @@ void bfb_hash_qdp (const char* stage) {
     }
   }
 }
+// Stage fingerprints of the whole dycore state, matching the Fortran theta-l's
+// bfb_stage_hash_mod (same stage names, fields and order-independent fold, written to
+// bfb_stage.log), so a Fortran and a C++ run can be compared stage by stage.
+extern "C" void homme_bfb_stage_fold_acc (std::uint64_t* acc, const double* a, long n);
+template <typename V>
+static void bfb_stage_fold_view (const V& v, std::uint64_t& acc) {
+  auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), v);
+  const long n = (long)(h.span()*sizeof(typename decltype(h)::value_type)/sizeof(double));
+  homme_bfb_stage_fold_acc(&acc, reinterpret_cast<const double*>(h.data()), n);
+}
+void bfb_stage_state (const char* stage) {
+  static std::map<std::string,int> ncall;
+  const int call = ++ncall[stage];
+  const auto& params = Context::singleton().get<SimulationParams>();
+  auto& tracers = Context::singleton().get<Tracers>();
+  auto& state = Context::singleton().get<ElementsState>();
+  const auto& comm = Context::singleton().get<Comm>();
+  Kokkos::fence();
+  const int nq = params.qsize;
+  std::vector<std::uint64_t> acc(6+nq, 0);
+  bfb_stage_fold_view(state.m_v,         acc[0]);
+  bfb_stage_fold_view(state.m_w_i,       acc[1]);
+  bfb_stage_fold_view(state.m_vtheta_dp, acc[2]);
+  bfb_stage_fold_view(state.m_phinh_i,   acc[3]);
+  bfb_stage_fold_view(state.m_dp3d,      acc[4]);
+  bfb_stage_fold_view(state.m_ps_v,      acc[5]);
+  auto q = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), tracers.qdp);
+  const long nblk = NP*NP*NUM_LEV*VECTOR_SIZE;
+  for (int ie = 0; ie < (int)q.extent(0); ++ie)
+    for (int itl = 0; itl < Q_NUM_TIME_LEVELS; ++itl)
+      for (int iq = 0; iq < nq; ++iq)
+        homme_bfb_stage_fold_acc(&acc[6+iq], reinterpret_cast<const double*>(&q(ie,itl,iq,0,0,0)), nblk);
+  MPI_Allreduce(MPI_IN_PLACE, acc.data(), 6+nq, MPI_UINT64_T, MPI_BXOR, comm.mpi_comm());
+  if (comm.root()) {
+    std::FILE* f = std::fopen("bfb_stage.log", "a");
+    if (f) {
+      std::fprintf(f, "BFBSTAGE %s %d v=%016llX w=%016llX th=%016llX phi=%016llX dp=%016llX ps=%016llX",
+                   stage, call, (unsigned long long)acc[0], (unsigned long long)acc[1],
+                   (unsigned long long)acc[2], (unsigned long long)acc[3],
+                   (unsigned long long)acc[4], (unsigned long long)acc[5]);
+      for (int iq = 0; iq < nq; ++iq)
+        std::fprintf(f, " q%d=%016llX", iq+1, (unsigned long long)acc[6+iq]);
+      std::fprintf(f, "\n");
+      std::fclose(f);
+    }
+  }
+}
+#define HOMMEXX_BFB_STAGE(stage) bfb_stage_state(stage)
 #define HOMMEXX_BFB_HASH_QDP(stage) bfb_hash_qdp(stage)
 #else
 #define HOMMEXX_BFB_HASH_QDP(stage)
+#define HOMMEXX_BFB_STAGE(stage)
 #endif
 
 void prim_step_flexible (const Real dt, const bool compute_diagnostics) {
@@ -292,6 +341,7 @@ void prim_step_flexible (const Real dt, const bool compute_diagnostics) {
   if (apply_forcing) {
     if (params.ftype == ForcingAlg::FORCING_0) apply_cam_forcing_tracers(dt_q);
     if (params.ftype == ForcingAlg::FORCING_2) apply_cam_forcing_tracers(dt_q_nsplit);
+    HOMMEXX_BFB_STAGE("forcing_q");
   }
   HOMMEXX_BFB_HASH_QDP("hxx_q_forcing");
 
@@ -308,12 +358,14 @@ void prim_step_flexible (const Real dt, const bool compute_diagnostics) {
                        n % params.dt_remap_factor == 0);
       if (apply_forcing) {
         apply_cam_forcing_dynamics(dt_remap);
+        HOMMEXX_BFB_STAGE("forcing_dyn");
         if (compute_diagnostics_it)
           context.get<Diagnostics>().run_diagnostics(true, 0);
       }
     }
 
     prim_advance_exp(tl, dt, compute_diagnostics);
+    HOMMEXX_BFB_STAGE("advance");
     tl.tevolve += dt;
 
     bool observe = false;
@@ -322,6 +374,7 @@ void prim_step_flexible (const Real dt, const bool compute_diagnostics) {
       // the updates to ps_v(:,:,np1) and dp3d(:,:,:,np1).
       vertical_remap(dt_remap);
       HOMMEXX_BFB_HASH_QDP("hxx_q_remap");
+      HOMMEXX_BFB_STAGE("remap");
       observe = true;
     } else if ((n+1) % params.dt_remap_factor == 0) {
       if (compute_diagnostics)
@@ -337,6 +390,7 @@ void prim_step_flexible (const Real dt, const bool compute_diagnostics) {
         vertical_remap(dt_remap);
         GPTLstop("tl-sc vertical_remap");
         HOMMEXX_BFB_HASH_QDP("hxx_q_remap");
+        HOMMEXX_BFB_STAGE("remap");
       }
       observe = true;
     }
@@ -347,6 +401,7 @@ void prim_step_flexible (const Real dt, const bool compute_diagnostics) {
   if (params.qsize > 0)
     prim_advec_tracers_remap(dt_q);
   HOMMEXX_BFB_HASH_QDP("hxx_q_advect");
+  HOMMEXX_BFB_STAGE("advect");
 
   if (params.dt_remap_factor == 0 && compute_diagnostics)
     context.get<Diagnostics>().run_diagnostics(false, 3);
@@ -356,6 +411,7 @@ void prim_step_flexible (const Real dt, const bool compute_diagnostics) {
   if (params.qsize > 0)
     Context::singleton().get<ComposeTransport>().remap_q(tl);
 #endif
+  HOMMEXX_BFB_STAGE("slremap");
 
   GPTLstop("tl-s prim_step_flexible");
 #else
