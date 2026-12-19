@@ -2,6 +2,9 @@
 #define INCLUDE_COMPOSE_SLMM_ADVECTER_HPP
 
 #include "compose_slmm.hpp"
+#ifdef HOMMEXX_BFB_TESTING
+# include "compose_bfb_atan.hpp"
+#endif
 #include "compose_slmm_siqk.hpp"
 #include "compose_slmm_departure_point.hpp"
 
@@ -125,8 +128,14 @@ private:
     case  4: d = std::abs(z); fx =  y/d; fy =  x/d; break;
     default: d = std::abs(z); fx =  y/d; fy = -x/d;
     }
+#ifdef HOMMEXX_BFB_TESTING
+    // Same bits on CPU and GPU (std::atan may differ in the last bit between libms).
+    fx = ::compose::bfb_atan(fx) / theta_max;
+    fy = ::compose::bfb_atan(fy) / theta_max;
+#else
     fx = std::atan(fx) / theta_max;
     fy = std::atan(fy) / theta_max;
+#endif
   }
 
   SLMM_KF Real map_face_coord_to_cell_ref_coord (Real a) const {
