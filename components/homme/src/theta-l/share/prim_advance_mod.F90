@@ -79,6 +79,9 @@ contains
 
   !_____________________________________________________________________
   subroutine prim_advance_exp(elem, deriv, hvcoord, hybrid,dt, tl,  nets, nete, compute_diagnostics)
+#ifdef HOMMEXX_BFB_TESTING
+    use bfb_stage_hash_mod, only: bfb_stage_hash
+#endif
     use imex_mod, only: compute_stage_value_dirk
 #ifdef ARKODE
     use arkode_mod,     only: parameter_list, evolve_solution, &
@@ -284,31 +287,58 @@ contains
        ! u1 = u0 + dt/5 RHS(u0)  (save u1 in timelevel nm1)
        call compute_andor_apply_rhs(nm1,n0,n0,dt/5,elem,hvcoord,hybrid,&
             deriv,nets,nete,compute_diagnostics,eta_ave_w/4,1.d0,0.d0,1.d0)
+#ifdef HOMMEXX_BFB_TESTING
+       call bfb_stage_hash('rhs', elem, nets, nete, hybrid, tl)
+#endif
        call compute_stage_value_dirk(nm1,0d0,n0,0d0,nm1,dt/5,elem,hvcoord,hybrid,&
             deriv,nets,nete,maxiter,itertol)
+#ifdef HOMMEXX_BFB_TESTING
+       call bfb_stage_hash('dirk', elem, nets, nete, hybrid, tl)
+#endif
 
        ! u2 = u0 + dt/5 RHS(u1)
        call compute_andor_apply_rhs(np1,n0,nm1,dt/5,elem,hvcoord,hybrid,&
             deriv,nets,nete,.false.,0d0,1.d0,0.d0,1.d0)
+#ifdef HOMMEXX_BFB_TESTING
+       call bfb_stage_hash('rhs', elem, nets, nete, hybrid, tl)
+#endif
        call compute_stage_value_dirk(nm1,0d0,n0,0d0,np1,dt/5,elem,hvcoord,hybrid,&
             deriv,nets,nete,maxiter,itertol)
+#ifdef HOMMEXX_BFB_TESTING
+       call bfb_stage_hash('dirk', elem, nets, nete, hybrid, tl)
+#endif
 
        ! u3 = u0 + dt/3 RHS(u2)
        call compute_andor_apply_rhs(np1,n0,np1,dt/3,elem,hvcoord,hybrid,&
             deriv,nets,nete,.false.,0d0,1.d0,0.d0,1.d0)
+#ifdef HOMMEXX_BFB_TESTING
+       call bfb_stage_hash('rhs', elem, nets, nete, hybrid, tl)
+#endif
        call compute_stage_value_dirk(nm1,0d0,n0,0d0,np1,dt/3,elem,hvcoord,hybrid,&
             deriv,nets,nete,maxiter,itertol)
+#ifdef HOMMEXX_BFB_TESTING
+       call bfb_stage_hash('dirk', elem, nets, nete, hybrid, tl)
+#endif
 
        ! u4 = u0 + 2dt/3 RHS(u3)
        call compute_andor_apply_rhs(np1,n0,np1,2*dt/3,elem,hvcoord,hybrid,&
             deriv,nets,nete,.false.,0d0,1.d0,0.d0,1.d0)
+#ifdef HOMMEXX_BFB_TESTING
+       call bfb_stage_hash('rhs', elem, nets, nete, hybrid, tl)
+#endif
        call compute_stage_value_dirk(nm1,0d0,n0,0d0,np1,2*dt/3,elem,hvcoord,hybrid,&
             deriv,nets,nete,maxiter,itertol)
+#ifdef HOMMEXX_BFB_TESTING
+       call bfb_stage_hash('dirk', elem, nets, nete, hybrid, tl)
+#endif
 
 
        ! u5 = u1 + dt 3/4 RHS(u4)
        call compute_andor_apply_rhs(np1,nm1,np1,3*dt/4,elem,hvcoord,hybrid,&
             deriv,nets,nete,.false.,3*eta_ave_w/4,1.d0,0.d0,1.d0)
+#ifdef HOMMEXX_BFB_TESTING
+       call bfb_stage_hash('rhs', elem, nets, nete, hybrid, tl)
+#endif
        ! u(np1) = [u1 + 3dt/4 RHS(u4)] +  1/4 (u1 - u0)    STABLE
        do ie=nets,nete
           elem(ie)%state%v(:,:,:,:,np1)=elem(ie)%state%v(:,:,:,:,np1)+&
@@ -324,6 +354,9 @@ contains
           call limiter_dp3d_k(elem(ie)%state%dp3d(:,:,:,np1),elem(ie)%state%vtheta_dp(:,:,:,np1),&
                elem(ie)%spheremp,hvcoord%dp0)
        enddo
+#ifdef HOMMEXX_BFB_TESTING
+       call bfb_stage_hash('comb', elem, nets, nete, hybrid, tl)
+#endif
 
        !  n0          nm1       np1 
        ! u0*5/18  + u1*5/18  + u5*8/18
@@ -332,6 +365,9 @@ contains
        a3=8*dt/18
        call compute_stage_value_dirk(nm1,a2,n0,a1,np1,a3,elem,hvcoord,hybrid,&
             deriv,nets,nete,maxiter,itertol)
+#ifdef HOMMEXX_BFB_TESTING
+       call bfb_stage_hash('dirk', elem, nets, nete, hybrid, tl)
+#endif
 
     else if (tstep_type==10) then ! KG5(2nd order CFL=4) + optimized
       dt2=dt/4
@@ -498,6 +534,9 @@ contains
 
     if (hypervis_order == 2 .and. nu>0) &
          call advance_hypervis(elem,hvcoord,hybrid,deriv,np1,nets,nete,dt_vis,eta_ave_w)
+#ifdef HOMMEXX_BFB_TESTING
+    if (hypervis_order == 2 .and. nu>0) call bfb_stage_hash('hv', elem, nets, nete, hybrid, tl)
+#endif
 
 
     ! warning: advance_physical_vis currently requires levels that are equally spaced in z

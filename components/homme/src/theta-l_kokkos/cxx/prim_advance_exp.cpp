@@ -23,6 +23,12 @@ namespace Homme
 // Declare all the timestepping schemes routines
 void ttype5_timestep      (const TimeLevel& tl, const Real dt, const Real eta_ave_w);
 void ttype7_imex_timestep (const TimeLevel& tl, const Real dt, const Real eta_ave_w);
+#ifdef HOMMEXX_BFB_TESTING
+void bfb_stage_state (const char* stage);   // prim_step.cpp
+#define HOMMEXX_BFB_STAGE(stage) bfb_stage_state(stage)
+#else
+#define HOMMEXX_BFB_STAGE(stage)
+#endif
 void ttype9_imex_timestep (const TimeLevel& tl, const Real dt, const Real eta_ave_w);
 void ttype10_imex_timestep(const TimeLevel& tl, const Real dt, const Real eta_ave_w);
 
@@ -117,6 +123,7 @@ void prim_advance_exp (TimeLevel& tl, const Real dt, const bool compute_diagnost
     GPTLstart("tl-ae advance_hypervis_dp");
     functor.run(tl.np1,dt,eta_ave_w);
     GPTLstop("tl-ae advance_hypervis_dp");
+    HOMMEXX_BFB_STAGE("hv");
   }
 
   if (params.dcmip16_mu>0) {
@@ -255,26 +262,35 @@ void ttype9_imex_timestep(const TimeLevel& tl,
 // Names of timelevels in RK:
 //         RKStageData (const int nm1_in, const int n0_in, const int np1_in, const int n0_qdp_in ...
   caar.run(RKStageData(n0, n0, nm1, qn0, dt, eta_ave_w/4.0, 1.0, 0.0, 1.0));
+  HOMMEXX_BFB_STAGE("rhs");
   dirk.run(nm1, 0.0, n0, 0.0, nm1, dt, elements, hvcoord);
+  HOMMEXX_BFB_STAGE("dirk");
 
   // Stage 2
   dt = dt_dyn/5.0;
   caar.run(RKStageData(n0, nm1, np1, qn0, dt, 0.0, 1.0, 0.0, 1.0));
+  HOMMEXX_BFB_STAGE("rhs");
   dirk.run(nm1, 0.0, n0, 0.0, np1, dt, elements, hvcoord);
+  HOMMEXX_BFB_STAGE("dirk");
 
   // Stage 3
   dt = dt_dyn/3.0;
   caar.run(RKStageData(n0, np1, np1, qn0, dt, 0.0, 1.0, 0.0, 1.0));
+  HOMMEXX_BFB_STAGE("rhs");
   dirk.run(nm1, 0.0, n0, 0.0, np1, dt, elements, hvcoord);
+  HOMMEXX_BFB_STAGE("dirk");
 
   // Stage 4
   dt = 2.0*dt_dyn/3.0;
   caar.run(RKStageData(n0, np1, np1, qn0, dt, 0.0, 1.0, 0.0, 1.0));
+  HOMMEXX_BFB_STAGE("rhs");
   dirk.run(nm1, 0.0, n0, 0.0, np1, dt, elements, hvcoord);
+  HOMMEXX_BFB_STAGE("dirk");
 
   // Stage 5
   dt = 3.0*dt_dyn/4.0;
   caar.run(RKStageData(nm1, np1, np1, qn0, dt, 3.0*eta_ave_w/4.0, 1.0, 0.0, 1.0));
+  HOMMEXX_BFB_STAGE("rhs");
   // u(np1) = [u1 + 3dt/4 RHS(u4)] +  1/4 (u1 - u0)
   { 
     const auto v         = elements.m_state.m_v;
@@ -314,11 +330,13 @@ void ttype9_imex_timestep(const TimeLevel& tl,
   }
   Kokkos::fence();
   limiter.run(np1);
+  HOMMEXX_BFB_STAGE("comb");
 
   Real a1 = 5.0*dt_dyn/18.0;
   Real a2 = dt_dyn/36.0;
   Real a3 = 8.0*dt_dyn/18.0;
   dirk.run(nm1, a2, n0, a1, np1, a3, elements, hvcoord);
+  HOMMEXX_BFB_STAGE("dirk");
 
   GPTLstop("ttype9_imex_timestep");
 
