@@ -92,7 +92,102 @@ contains
     end if
     if ((trim(stage) == 'rhs' .or. trim(stage) == 'dirk') .and. call <= 2) &
          call bfb_stage_profile(stage, call, elem, nets, nete, hybrid, tl%nm1)
+    call bfb_stage_dump(stage, call, elem, nets, hybrid, tl)
   end subroutine bfb_stage_hash
+
+  subroutine bfb_stage_dump(stage, call, elem, nets, hybrid, tl)
+    ! 'stagedump <stage> <call> <rank> <ie>' in bfb_hash_debug (ie: 1-based local element):
+    ! that rank writes one element's state at n0, nm1 and np1, its geometry and Dvv to
+    ! bfb_stagedump.<stage>.<call>.r<rank>.e<ie>.txt as "name level i j k hexbits value".
+    use element_mod,    only: element_t
+    use hybrid_mod,     only: hybrid_t
+    use time_mod,       only: TimeLevel_t
+    use dimensions_mod, only: np, nlev, nlevp
+    use derivative_mod, only: derivative_t, derivinit
+    use physical_constants, only: scale_factor_inv
+    character(len=*),  intent(in) :: stage
+    integer,           intent(in) :: call, nets
+    type(element_t),   intent(in) :: elem(:)
+    type(hybrid_t),    intent(in) :: hybrid
+    type(TimeLevel_t), intent(in) :: tl
+    logical, save :: read_done = .false.
+    integer, save :: nd = 0, dcall(8), drank(8), die(8)
+    character(len=32), save :: dstage(8)
+    character(len=256) :: ln, fn
+    character(len=32)  :: w1, w2
+    integer :: u, ios, c, r, e, d, ie, i, j, k, n, lv(3)
+    type(derivative_t) :: deriv
+    if (.not. read_done) then
+       read_done = .true.
+       open(newunit=u, file='bfb_hash_debug', status='old', action='read', iostat=ios)
+       if (ios == 0) then
+          do
+             read(u, '(a)', iostat=ios) ln
+             if (ios /= 0) exit
+             w1 = ''
+             read(ln, *, iostat=ios) w1
+             if (trim(w1) == 'stagedump' .and. nd < 8) then
+                read(ln, *, iostat=ios) w1, w2, c, r, e
+                if (ios == 0) then
+                   nd = nd + 1; dstage(nd) = w2; dcall(nd) = c; drank(nd) = r; die(nd) = e
+                end if
+             end if
+          end do
+          close(u)
+       end if
+    end if
+    do d = 1, nd
+       if (trim(dstage(d)) /= trim(stage) .or. dcall(d) /= call .or. drank(d) /= hybrid%par%rank) cycle
+       ie = nets - 1 + die(d)
+       write(fn, '(a,a,a,i0,a,i0,a,i0,a)') 'bfb_stagedump.', trim(stage), '.', call, '.r', drank(d), '.e', die(d), '.txt'
+       open(newunit=u, file=trim(fn), status='replace', action='write')
+       lv = (/ tl%n0, tl%nm1, tl%np1 /)
+       do n = 1, 3
+          do k = 1, nlev
+             do j = 1, np
+                do i = 1, np
+                   call wr(u, 'v1',  lv(n), i, j, k, elem(ie)%state%v(i,j,1,k,lv(n)))
+                   call wr(u, 'v2',  lv(n), i, j, k, elem(ie)%state%v(i,j,2,k,lv(n)))
+                   call wr(u, 'th',  lv(n), i, j, k, elem(ie)%state%vtheta_dp(i,j,k,lv(n)))
+                   call wr(u, 'dp',  lv(n), i, j, k, elem(ie)%state%dp3d(i,j,k,lv(n)))
+                end do
+             end do
+          end do
+          do k = 1, nlevp
+             do j = 1, np
+                do i = 1, np
+                   call wr(u, 'w',   lv(n), i, j, k, elem(ie)%state%w_i(i,j,k,lv(n)))
+                   call wr(u, 'phi', lv(n), i, j, k, elem(ie)%state%phinh_i(i,j,k,lv(n)))
+                end do
+             end do
+          end do
+       end do
+       call derivinit(deriv)
+       do j = 1, np
+          do i = 1, np
+             call wr(u, 'metdet',    0, i, j, 0, elem(ie)%metdet(i,j))
+             call wr(u, 'rmetdet',   0, i, j, 0, elem(ie)%rmetdet(i,j))
+             call wr(u, 'spheremp',  0, i, j, 0, elem(ie)%spheremp(i,j))
+             call wr(u, 'rspheremp', 0, i, j, 0, elem(ie)%rspheremp(i,j))
+             call wr(u, 'fcor',      0, i, j, 0, elem(ie)%fcor(i,j))
+             call wr(u, 'Dinv11', 0, i, j, 0, elem(ie)%Dinv(i,j,1,1)); call wr(u, 'Dinv12', 0, i, j, 0, elem(ie)%Dinv(i,j,1,2))
+             call wr(u, 'Dinv21', 0, i, j, 0, elem(ie)%Dinv(i,j,2,1)); call wr(u, 'Dinv22', 0, i, j, 0, elem(ie)%Dinv(i,j,2,2))
+             call wr(u, 'D11', 0, i, j, 0, elem(ie)%D(i,j,1,1)); call wr(u, 'D12', 0, i, j, 0, elem(ie)%D(i,j,1,2))
+             call wr(u, 'D21', 0, i, j, 0, elem(ie)%D(i,j,2,1)); call wr(u, 'D22', 0, i, j, 0, elem(ie)%D(i,j,2,2))
+             call wr(u, 'Dvv',  0, i, j, 0, deriv%Dvv(i,j))
+          end do
+       end do
+       call wr(u, 'scale_factor_inv', 0, 0, 0, 0, scale_factor_inv)
+       close(u)
+    end do
+  contains
+    subroutine wr(u, nm, l, i, j, k, x)
+      integer, intent(in) :: u, l, i, j, k
+      character(len=*), intent(in) :: nm
+      real(8), intent(in) :: x
+      write(u, '(a,4(1x,i0),1x,z16.16,1x,es25.17)') nm, l, i, j, k, transfer(x, 0_8), x
+    end subroutine wr
+  end subroutine bfb_stage_dump
 
   subroutine bfb_stage_profile(stage, call, elem, nets, nete, hybrid, itl)
     ! Per-level fingerprints (k = 1..nlev, and nlevp for interface fields) of v, w, th,

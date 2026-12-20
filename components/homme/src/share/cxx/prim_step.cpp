@@ -21,6 +21,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <tuple>
 #endif
 
 namespace Homme
@@ -320,6 +321,62 @@ void bfb_stage_state (const char* stage) {
           std::fprintf(f, " q%d@%d=%016llX", iq+1, itl+1, (unsigned long long)acc[6*ntl+2*iq+itl]);
       std::fprintf(f, "\n");
       std::fclose(f);
+    }
+  }
+  // 'stagedump <stage> <call> <rank> <ie>' (ie 1-based), as the Fortran: one element's
+  // state at n0, nm1, np1 in Fortran indexing (i = jgp+1, j = igp+1, k = lev+1).
+  {
+    static bool read_done = false;
+    static std::vector<std::tuple<std::string,int,int,int>> dumps;
+    if (!read_done) {
+      read_done = true;
+      std::FILE* cf = std::fopen("bfb_hash_debug", "r");
+      if (cf) {
+        char line[512];
+        while (std::fgets(line, sizeof line, cf)) {
+          char w1[64] = "", st2[64] = ""; int c, r, e;
+          if (std::sscanf(line, "%63s %63s %d %d %d", w1, st2, &c, &r, &e) == 5 &&
+              std::strcmp(w1, "stagedump") == 0)
+            dumps.emplace_back(st2, c, r, e);
+        }
+        std::fclose(cf);
+      }
+    }
+    for (const auto& d : dumps) {
+      if (std::get<0>(d) != stage || std::get<1>(d) != call || std::get<2>(d) != comm.rank()) continue;
+      const int ie = std::get<3>(d) - 1;
+      char fn[256];
+      std::snprintf(fn, sizeof fn, "bfb_stagedump.%s.%d.r%d.e%d.txt", stage, call, comm.rank(), ie+1);
+      std::FILE* df = std::fopen(fn, "w");
+      if (!df) continue;
+      auto hv = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.m_v);
+      auto ht = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.m_vtheta_dp);
+      auto hd = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.m_dp3d);
+      auto hw = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.m_w_i);
+      auto hp = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.m_phinh_i);
+      auto wr = [&](const char* nm, int l, int i, int j, int k, double x) {
+        std::uint64_t b; std::memcpy(&b, &x, sizeof b);
+        std::fprintf(df, "%s %d %d %d %d %016llX %.17e\n", nm, l, i, j, k, (unsigned long long)b, x);
+      };
+      const int lv[3] = {tl.n0, tl.nm1, tl.np1};
+      for (int n = 0; n < 3; ++n) {
+        const int L = lv[n];
+        for (int k = 0; k < NUM_PHYSICAL_LEV; ++k)
+          for (int j = 0; j < NP; ++j) for (int i = 0; i < NP; ++i) {
+            const int kp = k/VECTOR_SIZE, kv = k%VECTOR_SIZE;
+            wr("v1", L+1, i+1, j+1, k+1, hv(ie,L,0,j,i,kp)[kv]);
+            wr("v2", L+1, i+1, j+1, k+1, hv(ie,L,1,j,i,kp)[kv]);
+            wr("th", L+1, i+1, j+1, k+1, ht(ie,L,j,i,kp)[kv]);
+            wr("dp", L+1, i+1, j+1, k+1, hd(ie,L,j,i,kp)[kv]);
+          }
+        for (int k = 0; k < NUM_PHYSICAL_LEV+1; ++k)
+          for (int j = 0; j < NP; ++j) for (int i = 0; i < NP; ++i) {
+            const int kp = k/VECTOR_SIZE, kv = k%VECTOR_SIZE;
+            wr("w",   L+1, i+1, j+1, k+1, hw(ie,L,j,i,kp)[kv]);
+            wr("phi", L+1, i+1, j+1, k+1, hp(ie,L,j,i,kp)[kv]);
+          }
+      }
+      std::fclose(df);
     }
   }
   // Per-level profiles at nm1 for the first two rhs/dirk calls, as the Fortran.
