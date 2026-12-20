@@ -40,11 +40,11 @@ contains
     type(hybrid_t),    intent(in) :: hybrid
     type(TimeLevel_t), intent(in) :: tl
     integer, parameter :: ntl = 3
-    integer(c_int64_t) :: acc(5*ntl+2*qsize), glob(5*ntl+2*qsize)
+    integer(c_int64_t) :: acc(6*ntl+2*qsize), glob(6*ntl+2*qsize)
     integer :: ie, q, itl, l, call, ierr, u, n0q, np1q, nf
     character(len=8192) :: line
     character(len=16)   :: tag
-    character(len=4), parameter :: fn(5) = (/ 'v   ', 'w   ', 'th  ', 'phi ', 'dp  ' /)
+    character(len=4), parameter :: fn(6) = (/ 'v   ', 'w   ', 'th  ', 'phi ', 'dp  ', 'ps  ' /)
     do l = 1, maxst
        if (names(l) == stage .or. names(l) == '') exit
     end do
@@ -52,7 +52,7 @@ contains
     if (names(l) == '') names(l) = stage
     ncall(l) = ncall(l) + 1
     call = ncall(l)
-    nf = 5*ntl + 2*qsize
+    nf = 6*ntl + 2*qsize
     acc = 0
     do ie = nets, nete
        do itl = 1, ntl
@@ -61,10 +61,11 @@ contains
           call homme_bfb_stage_fold_acc(acc(2*ntl+itl), elem(ie)%state%vtheta_dp(:,:,:,itl),  int(np*np*nlev, c_long))
           call homme_bfb_stage_fold_acc(acc(3*ntl+itl), elem(ie)%state%phinh_i(:,:,:,itl),    int(np*np*nlevp, c_long))
           call homme_bfb_stage_fold_acc(acc(4*ntl+itl), elem(ie)%state%dp3d(:,:,:,itl),       int(np*np*nlev, c_long))
+          call homme_bfb_stage_fold_acc(acc(5*ntl+itl), elem(ie)%state%ps_v(:,:,itl),         int(np*np, c_long))
        end do
        do q = 1, qsize
           do itl = 1, 2
-             call homme_bfb_stage_fold_acc(acc(5*ntl+2*(q-1)+itl), elem(ie)%state%Qdp(:,:,:,q,itl), int(np*np*nlev, c_long))
+             call homme_bfb_stage_fold_acc(acc(6*ntl+2*(q-1)+itl), elem(ie)%state%Qdp(:,:,:,q,itl), int(np*np*nlev, c_long))
           end do
        end do
     end do
@@ -73,7 +74,7 @@ contains
        call TimeLevel_Qdp(tl, dt_tracer_factor, n0q, np1q)
        write(line, '(a,1x,a,1x,i0,a,i0,a,i0,a,i0,a,i0)') 'BFBSTAGE', trim(stage), call, &
             ' n0=', tl%n0, ' np1=', tl%np1, ' n0q=', n0q, ' np1q=', np1q
-       do l = 1, 5
+       do l = 1, 6
           do itl = 1, ntl
              write(tag, '(a,a,i0,a)') trim(fn(l)), '@', itl, '='
              write(line, '(a,1x,a,z16.16)') trim(line), trim(tag), glob((l-1)*ntl+itl)
@@ -82,7 +83,7 @@ contains
        do q = 1, qsize
           do itl = 1, 2
              write(tag, '(a,i0,a,i0,a)') 'q', q, '@', itl, '='
-             write(line, '(a,1x,a,z16.16)') trim(line), trim(tag), glob(5*ntl+2*(q-1)+itl)
+             write(line, '(a,1x,a,z16.16)') trim(line), trim(tag), glob(6*ntl+2*(q-1)+itl)
           end do
        end do
        open(newunit=u, file='bfb_stage.log', position='append', action='write')
