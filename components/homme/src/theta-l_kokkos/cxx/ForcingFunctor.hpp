@@ -100,6 +100,11 @@ public:
     m_qsize = p.qsize;
 
     m_adjust_ps = (p.dt_remap_factor == 0);
+#if defined(CAM) && !defined(SCREAM)
+    // As the Fortran ApplyCAMForcing_tracers (prim_driver_base.F90): with CAM physics
+    // the tracer-forcing adjustment keeps the state on reference levels (dp3d from ps).
+    m_adjust_ps = true;
+#endif
 
     m_eos.init(m_hydrostatic,m_hvcoord);
     m_elem_ops.init(m_hvcoord);
