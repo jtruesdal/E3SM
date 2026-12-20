@@ -24,20 +24,27 @@ module bfb_stage_hash_mod
      end subroutine homme_bfb_stage_fold_acc
   end interface
 contains
-  subroutine bfb_stage_hash(stage, elem, nets, nete, hybrid)
+  subroutine bfb_stage_hash(stage, elem, nets, nete, hybrid, tl)
+    ! One fingerprint per field and time level (name@level, 1-based levels), plus the
+    ! current levels, so stale levels can be told apart from the ones in use.
     use iso_c_binding,  only: c_int64_t, c_long
     use element_mod,    only: element_t
     use hybrid_mod,     only: hybrid_t
-    use dimensions_mod, only: np, nlev, qsize
+    use dimensions_mod, only: np, nlev, nlevp, qsize
+    use time_mod,       only: TimeLevel_t, timelevel_qdp
+    use control_mod,    only: dt_tracer_factor
     use mpi
-    character(len=*), intent(in) :: stage
-    type(element_t),  intent(in) :: elem(:)
-    integer,          intent(in) :: nets, nete
-    type(hybrid_t),   intent(in) :: hybrid
-    integer(c_int64_t) :: acc(6+qsize), glob(6+qsize)
-    integer :: ie, q, itl, l, call, ierr, u
-    character(len=4096) :: line
-    character(len=8)    :: tag
+    character(len=*),  intent(in) :: stage
+    type(element_t),   intent(in) :: elem(:)
+    integer,           intent(in) :: nets, nete
+    type(hybrid_t),    intent(in) :: hybrid
+    type(TimeLevel_t), intent(in) :: tl
+    integer, parameter :: ntl = 3
+    integer(c_int64_t) :: acc(5*ntl+2*qsize), glob(5*ntl+2*qsize)
+    integer :: ie, q, itl, l, call, ierr, u, n0q, np1q, nf
+    character(len=8192) :: line
+    character(len=16)   :: tag
+    character(len=4), parameter :: fn(5) = (/ 'v   ', 'w   ', 'th  ', 'phi ', 'dp  ' /)
     do l = 1, maxst
        if (names(l) == stage .or. names(l) == '') exit
     end do
@@ -45,27 +52,38 @@ contains
     if (names(l) == '') names(l) = stage
     ncall(l) = ncall(l) + 1
     call = ncall(l)
+    nf = 5*ntl + 2*qsize
     acc = 0
     do ie = nets, nete
-       call homme_bfb_stage_fold_acc(acc(1), elem(ie)%state%v,         size(elem(ie)%state%v,         kind=c_long))
-       call homme_bfb_stage_fold_acc(acc(2), elem(ie)%state%w_i,       size(elem(ie)%state%w_i,       kind=c_long))
-       call homme_bfb_stage_fold_acc(acc(3), elem(ie)%state%vtheta_dp, size(elem(ie)%state%vtheta_dp, kind=c_long))
-       call homme_bfb_stage_fold_acc(acc(4), elem(ie)%state%phinh_i,   size(elem(ie)%state%phinh_i,   kind=c_long))
-       call homme_bfb_stage_fold_acc(acc(5), elem(ie)%state%dp3d,      size(elem(ie)%state%dp3d,      kind=c_long))
-       call homme_bfb_stage_fold_acc(acc(6), elem(ie)%state%ps_v,      size(elem(ie)%state%ps_v,      kind=c_long))
+       do itl = 1, ntl
+          call homme_bfb_stage_fold_acc(acc(0*ntl+itl), elem(ie)%state%v(:,:,:,:,itl),       int(np*np*2*nlev, c_long))
+          call homme_bfb_stage_fold_acc(acc(1*ntl+itl), elem(ie)%state%w_i(:,:,:,itl),        int(np*np*nlevp, c_long))
+          call homme_bfb_stage_fold_acc(acc(2*ntl+itl), elem(ie)%state%vtheta_dp(:,:,:,itl),  int(np*np*nlev, c_long))
+          call homme_bfb_stage_fold_acc(acc(3*ntl+itl), elem(ie)%state%phinh_i(:,:,:,itl),    int(np*np*nlevp, c_long))
+          call homme_bfb_stage_fold_acc(acc(4*ntl+itl), elem(ie)%state%dp3d(:,:,:,itl),       int(np*np*nlev, c_long))
+       end do
        do q = 1, qsize
           do itl = 1, 2
-             call homme_bfb_stage_fold_acc(acc(6+q), elem(ie)%state%Qdp(:,:,:,q,itl), int(np*np*nlev, c_long))
+             call homme_bfb_stage_fold_acc(acc(5*ntl+2*(q-1)+itl), elem(ie)%state%Qdp(:,:,:,q,itl), int(np*np*nlev, c_long))
           end do
        end do
     end do
-    call mpi_allreduce(acc, glob, 6+qsize, mpi_integer8, mpi_bxor, hybrid%par%comm, ierr)
+    call mpi_allreduce(acc, glob, nf, mpi_integer8, mpi_bxor, hybrid%par%comm, ierr)
     if (hybrid%par%masterproc) then
-       write(line, '(a,1x,a,1x,i0,6(1x,a,z16.16))') 'BFBSTAGE', trim(stage), call, &
-            'v=', glob(1), 'w=', glob(2), 'th=', glob(3), 'phi=', glob(4), 'dp=', glob(5), 'ps=', glob(6)
+       call TimeLevel_Qdp(tl, dt_tracer_factor, n0q, np1q)
+       write(line, '(a,1x,a,1x,i0,a,i0,a,i0,a,i0,a,i0)') 'BFBSTAGE', trim(stage), call, &
+            ' n0=', tl%n0, ' np1=', tl%np1, ' n0q=', n0q, ' np1q=', np1q
+       do l = 1, 5
+          do itl = 1, ntl
+             write(tag, '(a,a,i0,a)') trim(fn(l)), '@', itl, '='
+             write(line, '(a,1x,a,z16.16)') trim(line), trim(tag), glob((l-1)*ntl+itl)
+          end do
+       end do
        do q = 1, qsize
-          write(tag, '(a,i0,a)') 'q', q, '='
-          write(line, '(a,1x,a,z16.16)') trim(line), trim(tag), glob(6+q)
+          do itl = 1, 2
+             write(tag, '(a,i0,a,i0,a)') 'q', q, '@', itl, '='
+             write(line, '(a,1x,a,z16.16)') trim(line), trim(tag), glob(5*ntl+2*(q-1)+itl)
+          end do
        end do
        open(newunit=u, file='bfb_stage.log', position='append', action='write')
        write(u, '(a)') trim(line)

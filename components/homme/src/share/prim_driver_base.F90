@@ -1301,7 +1301,7 @@ contains
           call ApplyCAMForcing_tracers(elem(ie),hvcoord,tl%n0,n0_qdp,dt_q,.false.)
        enddo
 #ifdef HOMMEXX_BFB_TESTING
-       call bfb_stage_hash('forcing_q', elem, nets, nete, hybrid)
+       call bfb_stage_hash('forcing_q', elem, nets, nete, hybrid, tl)
 #endif
     end if
 
@@ -1329,7 +1329,7 @@ contains
           if (apply_forcing) then
              call ApplyCAMforcing_dynamics(elem,hvcoord,tl%n0,dt_remap,nets,nete)
 #ifdef HOMMEXX_BFB_TESTING
-             call bfb_stage_hash('forcing_dyn', elem, nets, nete, hybrid)
+             call bfb_stage_hash('forcing_dyn', elem, nets, nete, hybrid, tl)
 #endif
              if (compute_diagnostics_it) call run_diagnostics(elem,hvcoord,tl,1,.true.,nets,nete)
           end if
@@ -1338,7 +1338,7 @@ contains
        call prim_advance_exp(elem, deriv1, hvcoord, hybrid, dt, tl, nets, nete, &
             compute_diagnostics_it)
 #ifdef HOMMEXX_BFB_TESTING
-       call bfb_stage_hash('advance', elem, nets, nete, hybrid)
+       call bfb_stage_hash('advance', elem, nets, nete, hybrid, tl)
 #endif
 
        observe = .false.
@@ -1348,7 +1348,7 @@ contains
           ! ps_v(:,:,np1) and dp3d(:,:,:,np1).
           call vertical_remap(hybrid, elem, hvcoord, dt_remap, tl%np1, -1, nets, nete)
 #ifdef HOMMEXX_BFB_TESTING
-          call bfb_stage_hash('remap', elem, nets, nete, hybrid)
+          call bfb_stage_hash('remap', elem, nets, nete, hybrid, tl)
 #endif
           observe = .true.
        else
@@ -1371,7 +1371,7 @@ contains
                 ! not tracers.
                 call vertical_remap(hybrid, elem, hvcoord, dt_remap, tl%np1, -1, nets, nete)
 #ifdef HOMMEXX_BFB_TESTING
-                call bfb_stage_hash('remap', elem, nets, nete, hybrid)
+                call bfb_stage_hash('remap', elem, nets, nete, hybrid, tl)
 #endif
              end if
              observe = .true.
@@ -1388,7 +1388,7 @@ contains
        call t_stopf("PAT_remap")
     end if
 #ifdef HOMMEXX_BFB_TESTING
-    call bfb_stage_hash('advect', elem, nets, nete, hybrid)
+    call bfb_stage_hash('advect', elem, nets, nete, hybrid, tl)
 #endif
 
     if (dt_remap_factor == 0 .and. compute_diagnostics) then
@@ -1401,7 +1401,7 @@ contains
        call sl_vertically_remap_tracers(hybrid, elem, nets, nete, tl, dt_q)
     end if
 #ifdef HOMMEXX_BFB_TESTING
-    call bfb_stage_hash('slremap', elem, nets, nete, hybrid)
+    call bfb_stage_hash('slremap', elem, nets, nete, hybrid, tl)
 #endif
   end subroutine prim_step_flexible
 

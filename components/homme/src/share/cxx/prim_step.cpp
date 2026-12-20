@@ -265,37 +265,53 @@ static void bfb_stage_fold_view (const V& v, std::uint64_t& acc) {
   homme_bfb_stage_fold_acc(&acc, reinterpret_cast<const double*>(h.data()), n);
 }
 void bfb_stage_state (const char* stage) {
+  // One fingerprint per field and time level (name@level, 1-based), as the Fortran.
   static std::map<std::string,int> ncall;
   const int call = ++ncall[stage];
   const auto& params = Context::singleton().get<SimulationParams>();
   auto& tracers = Context::singleton().get<Tracers>();
   auto& state = Context::singleton().get<ElementsState>();
+  const auto& tl = Context::singleton().get<TimeLevel>();
   const auto& comm = Context::singleton().get<Comm>();
   Kokkos::fence();
-  const int nq = params.qsize;
-  std::vector<std::uint64_t> acc(6+nq, 0);
-  bfb_stage_fold_view(state.m_v,         acc[0]);
-  bfb_stage_fold_view(state.m_w_i,       acc[1]);
-  bfb_stage_fold_view(state.m_vtheta_dp, acc[2]);
-  bfb_stage_fold_view(state.m_phinh_i,   acc[3]);
-  bfb_stage_fold_view(state.m_dp3d,      acc[4]);
-  bfb_stage_fold_view(state.m_ps_v,      acc[5]);
+  const int nq = params.qsize, ntl = NUM_TIME_LEVELS;
+  std::vector<std::uint64_t> acc(5*ntl + 2*nq, 0);
+  auto per_tl = [&] (const auto& v, const int f, const long blk) {
+    auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), v);
+    for (int ie = 0; ie < (int)h.extent(0); ++ie)
+      for (int itl = 0; itl < ntl; ++itl)
+        homme_bfb_stage_fold_acc(&acc[f*ntl+itl], reinterpret_cast<const double*>(&h(ie,itl,0,0,0)), blk);
+  };
+  {
+    auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.m_v);
+    for (int ie = 0; ie < (int)h.extent(0); ++ie)
+      for (int itl = 0; itl < ntl; ++itl)
+        homme_bfb_stage_fold_acc(&acc[0*ntl+itl], reinterpret_cast<const double*>(&h(ie,itl,0,0,0,0)),
+                                 (long)2*NP*NP*NUM_LEV*VECTOR_SIZE);
+  }
+  per_tl(state.m_w_i,       1, (long)NP*NP*NUM_LEV_P*VECTOR_SIZE);
+  per_tl(state.m_vtheta_dp, 2, (long)NP*NP*NUM_LEV*VECTOR_SIZE);
+  per_tl(state.m_phinh_i,   3, (long)NP*NP*NUM_LEV_P*VECTOR_SIZE);
+  per_tl(state.m_dp3d,      4, (long)NP*NP*NUM_LEV*VECTOR_SIZE);
   auto q = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), tracers.qdp);
   const long nblk = NP*NP*NUM_LEV*VECTOR_SIZE;
   for (int ie = 0; ie < (int)q.extent(0); ++ie)
     for (int itl = 0; itl < Q_NUM_TIME_LEVELS; ++itl)
       for (int iq = 0; iq < nq; ++iq)
-        homme_bfb_stage_fold_acc(&acc[6+iq], reinterpret_cast<const double*>(&q(ie,itl,iq,0,0,0)), nblk);
-  MPI_Allreduce(MPI_IN_PLACE, acc.data(), 6+nq, MPI_UINT64_T, MPI_BXOR, comm.mpi_comm());
+        homme_bfb_stage_fold_acc(&acc[5*ntl+2*iq+itl], reinterpret_cast<const double*>(&q(ie,itl,iq,0,0,0)), nblk);
+  MPI_Allreduce(MPI_IN_PLACE, acc.data(), (int)acc.size(), MPI_UINT64_T, MPI_BXOR, comm.mpi_comm());
   if (comm.root()) {
     std::FILE* f = std::fopen("bfb_stage.log", "a");
     if (f) {
-      std::fprintf(f, "BFBSTAGE %s %d v=%016llX w=%016llX th=%016llX phi=%016llX dp=%016llX ps=%016llX",
-                   stage, call, (unsigned long long)acc[0], (unsigned long long)acc[1],
-                   (unsigned long long)acc[2], (unsigned long long)acc[3],
-                   (unsigned long long)acc[4], (unsigned long long)acc[5]);
+      static const char* fn[5] = {"v", "w", "th", "phi", "dp"};
+      std::fprintf(f, "BFBSTAGE %s %d n0=%d np1=%d n0q=%d np1q=%d", stage, call,
+                   tl.n0+1, tl.np1+1, tl.n0_qdp+1, tl.np1_qdp+1);
+      for (int k = 0; k < 5; ++k)
+        for (int itl = 0; itl < ntl; ++itl)
+          std::fprintf(f, " %s@%d=%016llX", fn[k], itl+1, (unsigned long long)acc[k*ntl+itl]);
       for (int iq = 0; iq < nq; ++iq)
-        std::fprintf(f, " q%d=%016llX", iq+1, (unsigned long long)acc[6+iq]);
+        for (int itl = 0; itl < 2; ++itl)
+          std::fprintf(f, " q%d@%d=%016llX", iq+1, itl+1, (unsigned long long)acc[5*ntl+2*iq+itl]);
       std::fprintf(f, "\n");
       std::fclose(f);
     }
