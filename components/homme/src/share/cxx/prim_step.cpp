@@ -322,6 +322,51 @@ void bfb_stage_state (const char* stage) {
       std::fclose(f);
     }
   }
+  // Per-level profiles at nm1 for the first two rhs/dirk calls, as the Fortran.
+  const std::string st(stage);
+  if ((st == "rhs" || st == "dirk") && call <= 2) {
+    const int itl = tl.nm1, NL = NUM_PHYSICAL_LEV, NLP = NUM_PHYSICAL_LEV+1;
+    std::vector<std::uint64_t> p(5*NLP, 0);
+    std::vector<double> buf(2*NP*NP);
+    auto hv = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.m_v);
+    auto hw = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.m_w_i);
+    auto ht = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.m_vtheta_dp);
+    auto hp = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.m_phinh_i);
+    auto hd = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), state.m_dp3d);
+    for (int ie = 0; ie < (int)hv.extent(0); ++ie) {
+      for (int k = 0; k < NLP; ++k) {
+        const int kp = k/VECTOR_SIZE, kv = k%VECTOR_SIZE;
+        if (k < NL) {
+          int n = 0;
+          for (int c = 0; c < 2; ++c) for (int i = 0; i < NP; ++i) for (int j = 0; j < NP; ++j)
+            buf[n++] = hv(ie,itl,c,i,j,kp)[kv];
+          homme_bfb_stage_fold_acc(&p[0*NLP+k], buf.data(), n);
+          n = 0; for (int i = 0; i < NP; ++i) for (int j = 0; j < NP; ++j) buf[n++] = ht(ie,itl,i,j,kp)[kv];
+          homme_bfb_stage_fold_acc(&p[2*NLP+k], buf.data(), n);
+          n = 0; for (int i = 0; i < NP; ++i) for (int j = 0; j < NP; ++j) buf[n++] = hd(ie,itl,i,j,kp)[kv];
+          homme_bfb_stage_fold_acc(&p[4*NLP+k], buf.data(), n);
+        }
+        int n = 0; for (int i = 0; i < NP; ++i) for (int j = 0; j < NP; ++j) buf[n++] = hw(ie,itl,i,j,kp)[kv];
+        homme_bfb_stage_fold_acc(&p[1*NLP+k], buf.data(), n);
+        n = 0; for (int i = 0; i < NP; ++i) for (int j = 0; j < NP; ++j) buf[n++] = hp(ie,itl,i,j,kp)[kv];
+        homme_bfb_stage_fold_acc(&p[3*NLP+k], buf.data(), n);
+      }
+    }
+    MPI_Allreduce(MPI_IN_PLACE, p.data(), (int)p.size(), MPI_UINT64_T, MPI_BXOR, comm.mpi_comm());
+    if (comm.root()) {
+      std::FILE* f = std::fopen("bfb_stage.log", "a");
+      if (f) {
+        static const char* fn[5] = {"v", "w", "th", "phi", "dp"};
+        for (int fi = 0; fi < 5; ++fi) {
+          const int nk = (fi == 1 || fi == 3) ? NLP : NL;
+          std::fprintf(f, "BFBPROF %s %d %s@%d", stage, call, fn[fi], itl+1);
+          for (int k = 0; k < nk; ++k) std::fprintf(f, " %016llX", (unsigned long long)p[fi*NLP+k]);
+          std::fprintf(f, "\n");
+        }
+        std::fclose(f);
+      }
+    }
+  }
 }
 #define HOMMEXX_BFB_STAGE(stage) bfb_stage_state(stage)
 #define HOMMEXX_BFB_HASH_QDP(stage) bfb_hash_qdp(stage)

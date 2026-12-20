@@ -90,6 +90,52 @@ contains
        write(u, '(a)') trim(line)
        close(u)
     end if
+    if ((trim(stage) == 'rhs' .or. trim(stage) == 'dirk') .and. call <= 2) &
+         call bfb_stage_profile(stage, call, elem, nets, nete, hybrid, tl%nm1)
   end subroutine bfb_stage_hash
+
+  subroutine bfb_stage_profile(stage, call, elem, nets, nete, hybrid, itl)
+    ! Per-level fingerprints (k = 1..nlev, and nlevp for interface fields) of v, w, th,
+    ! phi, dp at time level itl: "BFBPROF <stage> <call> <field>@<itl> <hex> ... (by k)".
+    use iso_c_binding,  only: c_int64_t, c_long
+    use element_mod,    only: element_t
+    use hybrid_mod,     only: hybrid_t
+    use dimensions_mod, only: np, nlev, nlevp
+    use mpi
+    character(len=*), intent(in) :: stage
+    integer,          intent(in) :: call, nets, nete, itl
+    type(element_t),  intent(in) :: elem(:)
+    type(hybrid_t),   intent(in) :: hybrid
+    integer(c_int64_t) :: acc(5,nlevp), glob(5,nlevp)
+    integer :: ie, k, f, nk, ierr, u
+    character(len=8192) :: line
+    character(len=4), parameter :: fn(5) = (/ 'v   ', 'w   ', 'th  ', 'phi ', 'dp  ' /)
+    acc = 0
+    do ie = nets, nete
+       do k = 1, nlev
+          call homme_bfb_stage_fold_acc(acc(1,k), elem(ie)%state%v(:,:,:,k,itl),      int(np*np*2, c_long))
+          call homme_bfb_stage_fold_acc(acc(3,k), elem(ie)%state%vtheta_dp(:,:,k,itl), int(np*np, c_long))
+          call homme_bfb_stage_fold_acc(acc(5,k), elem(ie)%state%dp3d(:,:,k,itl),      int(np*np, c_long))
+       end do
+       do k = 1, nlevp
+          call homme_bfb_stage_fold_acc(acc(2,k), elem(ie)%state%w_i(:,:,k,itl),       int(np*np, c_long))
+          call homme_bfb_stage_fold_acc(acc(4,k), elem(ie)%state%phinh_i(:,:,k,itl),   int(np*np, c_long))
+       end do
+    end do
+    call mpi_allreduce(acc, glob, 5*nlevp, mpi_integer8, mpi_bxor, hybrid%par%comm, ierr)
+    if (hybrid%par%masterproc) then
+       open(newunit=u, file='bfb_stage.log', position='append', action='write')
+       do f = 1, 5
+          nk = nlev
+          if (f == 2 .or. f == 4) nk = nlevp
+          write(line, '(a,1x,a,1x,i0,1x,a,a,i0)') 'BFBPROF', trim(stage), call, trim(fn(f)), '@', itl
+          do k = 1, nk
+             write(line, '(a,1x,z16.16)') trim(line), glob(f,k)
+          end do
+          write(u, '(a)') trim(line)
+       end do
+       close(u)
+    end if
+  end subroutine bfb_stage_profile
 #endif
 end module bfb_stage_hash_mod
