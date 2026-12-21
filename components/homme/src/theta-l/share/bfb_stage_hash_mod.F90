@@ -15,6 +15,9 @@ module bfb_stage_hash_mod
   integer, parameter :: maxst = 16
   character(len=24) :: names(maxst) = ''
   integer           :: ncall(maxst) = 0
+  ! Opt-in: fingerprints are taken only when the run directory's bfb_hash_debug contains a
+  ! line 'stages' (or a 'stagedump' request); otherwise these routines return at once.
+  logical :: ctl_read = .false., stages_on = .false.
   interface
      subroutine homme_bfb_stage_fold_acc(acc, a, n) bind(c, name='homme_bfb_stage_fold_acc')
        use iso_c_binding, only: c_int64_t, c_double, c_long
@@ -24,6 +27,23 @@ module bfb_stage_hash_mod
      end subroutine homme_bfb_stage_fold_acc
   end interface
 contains
+  subroutine read_ctl()
+    integer :: u, ios
+    character(len=256) :: ln
+    character(len=32)  :: w1
+    ctl_read = .true.
+    open(newunit=u, file='bfb_hash_debug', status='old', action='read', iostat=ios)
+    if (ios /= 0) return
+    do
+       read(u, '(a)', iostat=ios) ln
+       if (ios /= 0) exit
+       w1 = ''
+       read(ln, *, iostat=ios) w1
+       if (trim(w1) == 'stages' .or. trim(w1) == 'stagedump') stages_on = .true.
+    end do
+    close(u)
+  end subroutine read_ctl
+
   subroutine bfb_stage_hash(stage, elem, nets, nete, hybrid, tl)
     ! One fingerprint per field and time level (name@level, 1-based levels), plus the
     ! current levels, so stale levels can be told apart from the ones in use.
@@ -45,6 +65,8 @@ contains
     character(len=8192) :: line
     character(len=16)   :: tag
     character(len=4), parameter :: fn(6) = (/ 'v   ', 'w   ', 'th  ', 'phi ', 'dp  ', 'ps  ' /)
+    if (.not. ctl_read) call read_ctl()
+    if (.not. stages_on) return
     do l = 1, maxst
        if (names(l) == stage .or. names(l) == '') exit
     end do

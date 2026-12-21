@@ -166,6 +166,25 @@ BfbHxxDebug& bfb_hxx_debug () {
 } // anonymous namespace
 
 void bfb_hash_qdp (const char* stage) {
+  // Opt-in: only with 'stages', 'hxxranks' or 'hxxdump' in bfb_hash_debug.
+  {
+    static int on = -1;
+    if (on < 0) {
+      on = 0;
+      std::FILE* cf = std::fopen("bfb_hash_debug", "r");
+      if (cf) {
+        char line[512];
+        while (std::fgets(line, sizeof line, cf)) {
+          char w1[64] = "";
+          if (std::sscanf(line, "%63s", w1) == 1 &&
+              (std::strcmp(w1, "stages") == 0 || std::strcmp(w1, "hxxranks") == 0 ||
+               std::strcmp(w1, "hxxdump") == 0)) on = 1;
+        }
+        std::fclose(cf);
+      }
+    }
+    if (!on) return;
+  }
   static std::map<std::string,int> ncall;
   const int call = ++ncall[stage];
   const auto& params = Context::singleton().get<SimulationParams>();
@@ -266,6 +285,24 @@ static void bfb_stage_fold_view (const V& v, std::uint64_t& acc) {
   homme_bfb_stage_fold_acc(&acc, reinterpret_cast<const double*>(h.data()), n);
 }
 void bfb_stage_state (const char* stage) {
+  // Opt-in, as the Fortran: only when bfb_hash_debug has a 'stages' (or 'stagedump') line.
+  {
+    static int on = -1;
+    if (on < 0) {
+      on = 0;
+      std::FILE* cf = std::fopen("bfb_hash_debug", "r");
+      if (cf) {
+        char line[512];
+        while (std::fgets(line, sizeof line, cf)) {
+          char w1[64] = "";
+          if (std::sscanf(line, "%63s", w1) == 1 &&
+              (std::strcmp(w1, "stages") == 0 || std::strcmp(w1, "stagedump") == 0)) on = 1;
+        }
+        std::fclose(cf);
+      }
+    }
+    if (!on) return;
+  }
   // One fingerprint per field and time level (name@level, 1-based), as the Fortran.
   static std::map<std::string,int> ncall;
   const int call = ++ncall[stage];
